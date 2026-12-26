@@ -1,4 +1,13 @@
 import { useState, useEffect } from "react";
+import {
+  collection,
+  addDoc,
+  onSnapshot,
+  query,
+  orderBy,
+  serverTimestamp,
+} from "firebase/firestore";
+import { db } from "./firebase";
 
 const CATEGORIES = [
   "Missing Person",
@@ -10,49 +19,15 @@ const CATEGORIES = [
   "Other",
 ];
 
-const INITIAL_ITEMS = [
-  {
-    id: 1,
-    type: "Lost",
-    category: "Documents & IDs",
-    title: "International Passport (Blue Cover)",
-    description: "Misplaced near Wuse Zone 4 plaza around 2 PM. Contains travel visas.",
-    location: "Abuja, Nigeria",
-    reward: "₦25,000",
-    contact: "WhatsApp: +234 800 000 0001",
-    time: "Just now",
-  },
-  {
-    id: 2,
-    type: "Found",
-    category: "Pets",
-    title: "Brown & White Terrier Dog with Red Collar",
-    description: "Found wandering safely near Victoria Island park. Very friendly.",
-    location: "Lagos, Nigeria",
-    reward: "",
-    contact: "Call: +234 800 000 0002",
-    time: "1 hr ago",
-  },
-  {
-    id: 3,
-    type: "Lost",
-    category: "Electronics",
-    title: "Silver MacBook Pro 14-inch in Black Sleeve",
-    description: "Left in a ride-share vehicle heading toward Heathrow Terminal 5.",
-    location: "London, UK",
-    reward: "$150",
-    contact: "Email: finder-help@example.com",
-    time: "3 hrs ago",
-  },
-];
-
 export default function App() {
-  const [items, setItems] = useState(INITIAL_ITEMS);
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [showModal, setShowModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   const [form, setForm] = useState({
     type: "Lost",
@@ -64,7 +39,6 @@ export default function App() {
     contact: "",
   });
 
-  // Auto-detect visitor's approximate city/country on load
   useEffect(() => {
     fetch("https://ipapi.co")
       .then((res) => res.json())
@@ -78,34 +52,69 @@ export default function App() {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const q = query(collection(db, "alerts"), orderBy("createdAt", "desc"));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const liveItems = snapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        }));
+        setItems(liveItems);
+        setLoading(false);
+      },
+      (err) => {
+        console.error("Firestore read error:", err);
+        setLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
   const filteredItems = items.filter((item) => {
     const matchesStatus = statusFilter === "All" || item.type === statusFilter;
     const matchesCat = categoryFilter === "All" || item.category === categoryFilter;
     const matchesLoc =
       !locationFilter.trim() ||
-      item.location.toLowerCase().includes(locationFilter.toLowerCase());
+      item.location?.toLowerCase().includes(locationFilter.toLowerCase());
     const q = search.toLowerCase();
     const matchesSearch =
       !q ||
-      item.title.toLowerCase().includes(q) ||
-      item.description.toLowerCase().includes(q) ||
-      item.category.toLowerCase().includes(q);
+      item.title?.toLowerCase().includes(q) ||
+      item.description?.toLowerCase().includes(q) ||
+      item.category?.toLowerCase().includes(q);
     return matchesStatus && matchesCat && matchesLoc && matchesSearch;
   });
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const newItem = {
-      ...form,
-      id: Date.now(),
-      reward: form.type === "Lost" ? form.reward.trim() : "",
-      time: "Just now",
-    };
-    setItems([newItem, ...items]);
-    setShowModal(false);
-    setForm({ ...form, title: "", description: "", reward: "", contact: "" });
+    setSubmitting(true);
+    try {
+      await addDoc(collection(db, "alerts"), {
+        ...form,
+        reward: form.type === "Lost" ? form.reward.trim() : "",
+        status: "open",
+        createdAt: serverTimestamp(),
+      });
+      setShowModal(false);
+      setForm({ ...form, title: "", description: "", reward: "", contact: "" });
+    } catch (err) {
+      alert("Could not publish alert. Make sure Firestore Database is created in Firebase Console.");
+      console.error(err);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
+  const handleShare = (item) => {
+    const shareText = `${item.type.toUpperCase()} (${item.category}): ${item.title} in ${item.location}. ${item.description} — View on LostnFound: ${window.location.href}`;
+    if (navigator.share) {
+      navigator.share({ title: item.title, text: shareText, url: window.location.href }).catch(() => {});
+    } else {
+      window.open(`https://wa.me{encodeURIComponent(shareText)}`, "_blank");
+    }
+  };
   return (
     <>
       <nav className="navbar">
@@ -123,7 +132,7 @@ export default function App() {
         <section className="hero">
           <h1>Reuniting people, pets, and valuables—wherever you are.</h1>
           <p>
-            Showing recent alerts near your location. Clear the location box to browse worldwide.
+            Showing live alerts near your location. Clear the location box to browse worldwide.
           </p>
           <div className="controls">
             <input
@@ -159,32 +168,52 @@ export default function App() {
           ))}
         </div>
 
-        <section className="grid">
-          {filteredItems.map((item) => {
-            const isPriority = item.category === "Missing Person" || item.category === "Pets";
-            return (
-              <article key={item.id} className={`card ${isPriority ? "urgent" : ""}`}>
-                <div>
-                  <div className="badges">
-                    <span className={`badge ${item.type.toLowerCase()}`}>{item.type}</span>
-                    <span className="badge cat">{item.category}</span>
-                    {item.reward && <span className="badge reward">Reward: {item.reward}</span>}
-                  </div>
-                  <h3>{item.title}</h3>
-                  <p style={{ marginTop: "0.4rem" }}>{item.description}</p>
-                </div>
-                <div className="meta">
-                  <span>📍 {item.location}</span>
-                  <span>{item.contact}</span>
-                </div>
-              </article>
-            );
-          })}
-        </section>
-
-        {filteredItems.length === 0 && (
+        {loading ? (
           <p style={{ textAlign: "center", color: "var(--muted)", marginTop: "2rem" }}>
-            No matching alerts in this location yet. Try clearing the location filter to view global alerts.
+            Loading live alerts...
+          </p>
+        ) : (
+          <section className="grid">
+            {filteredItems.map((item) => {
+              const isPriority = item.category === "Missing Person" || item.category === "Pets";
+              return (
+                <article key={item.id} className={`card ${isPriority ? "urgent" : ""}`}>
+                  <div>
+                    <div className="badges">
+                      <span className={`badge ${item.type.toLowerCase()}`}>{item.type}</span>
+                      <span className="badge cat">{item.category}</span>
+                      {item.reward && <span className="badge reward">Reward: {item.reward}</span>}
+                    </div>
+                    <h3>{item.title}</h3>
+                    <p style={{ marginTop: "0.4rem" }}>{item.description}</p>
+                  </div>
+                  <div className="meta">
+                    <span>📍 {item.location}</span>
+                    <span>{item.contact}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleShare(item)}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        color: "var(--primary)",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        padding: 0,
+                      }}
+                    >
+                      Share ↗
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
+
+        {!loading && filteredItems.length === 0 && (
+          <p style={{ textAlign: "center", color: "var(--muted)", marginTop: "2rem" }}>
+            No matching alerts here yet. Be the first to post one or clear the location filter to view global alerts!
           </p>
         )}
       </main>
@@ -273,8 +302,8 @@ export default function App() {
                 <button type="button" className="btn-ghost" onClick={() => setShowModal(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
-                  Publish Alert
+                <button type="submit" className="btn-primary" disabled={submitting}>
+                  {submitting ? "Publishing..." : "Publish Alert"}
                 </button>
               </div>
             </form>
