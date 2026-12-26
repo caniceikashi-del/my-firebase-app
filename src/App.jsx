@@ -26,6 +26,7 @@ const CATEGORIES = [
 ];
 
 const REWARD_MILESTONE = 3;
+const PAGE_SIZE = 12;
 
 const normalizePhone = (phone) => phone.replace(/\D/g, "");
 const maskPhone = (phone) => {
@@ -33,6 +34,7 @@ const maskPhone = (phone) => {
   if (digits.length < 7) return phone;
   return `${phone.slice(0, 5)}***${phone.slice(-3)}`;
 };
+const generatePin = () => Math.floor(1000 + Math.random() * 9000).toString();
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -43,7 +45,9 @@ export default function App() {
   const [locationFilter, setLocationFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [showModal, setShowModal] = useState(false);
+  const [showTerms, setShowTerms] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const [form, setForm] = useState({
@@ -61,7 +65,6 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (currentUser) => setUser(currentUser));
     return () => unsub();
   }, []);
-
   useEffect(() => {
     fetch("https://ipapi.co")
       .then((res) => res.json())
@@ -74,6 +77,7 @@ export default function App() {
       })
       .catch(() => {});
   }, []);
+
   useEffect(() => {
     const q = query(collection(db, "alerts"), orderBy("createdAt", "desc"));
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -104,16 +108,22 @@ export default function App() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
+    const managePin = generatePin();
     try {
       await addDoc(collection(db, "alerts"), {
         ...form,
         reward: form.type === "Lost" ? form.reward.trim() : "",
         status: "open",
+        managePin,
+        flags: 0,
         authorId: user ? user.uid : "guest",
         createdAt: serverTimestamp(),
       });
       setShowModal(false);
       setForm({ ...form, title: "", description: "", reward: "", posterName: "", contact: "" });
+      alert(
+        `Alert Published!\n\nYour 4-Digit Management PIN is: ${managePin}\n\nPlease note or screenshot this PIN—you will need it to mark your item as Returned later.`
+      );
     } catch (err) {
       alert("Could not publish alert. Please check your connection and try again.");
       console.error(err);
@@ -121,10 +131,18 @@ export default function App() {
       setSubmitting(false);
     }
   };
-
   const handleMarkReturned = async (item) => {
+    if (item.managePin) {
+      const enteredPin = window.prompt("Enter your 4-Digit Management PIN to mark this alert as Returned:");
+      if (enteredPin === null) return;
+      if (enteredPin.trim() !== item.managePin) {
+        alert("Incorrect PIN. Only the person who posted this alert can mark it as Returned.");
+        return;
+      }
+    }
+
     const returneePhone = window.prompt(
-      "Awesome news! Enter the Returnee's Phone / WhatsApp number to credit +1 Verified Return toward their reward milestone (or leave blank):"
+      "Wonderful news! Enter the Returnee's Phone / WhatsApp number to credit +1 Verified Return toward their Community Hero recognition (or leave blank):"
     );
     if (returneePhone === null) return;
 
@@ -135,6 +153,13 @@ export default function App() {
       });
 
       const phoneKey = normalizePhone(returneePhone);
+      const posterKey = normalizePhone(item.contact || "");
+
+      if (phoneKey.length >= 6 && phoneKey === posterKey) {
+        alert("Alert marked as Returned! (Self-returns do not count toward the Community Heroes board.)");
+        return;
+      }
+
       if (phoneKey.length >= 6) {
         const returneeName =
           window.prompt("What is the Returnee's Name (to celebrate them on our Community Heroes board)?") ||
@@ -158,13 +183,26 @@ export default function App() {
             updatedAt: serverTimestamp(),
           });
         }
-        alert(`Celebrated! ${returneeName.trim()} now has +1 Verified Return in ${item.location}.`);
+        alert(
+          `Celebrated! ${returneeName.trim()} now has +1 Verified Return in ${item.location}.\n\nTip: Consider buying them a drink/coffee or thanking them directly for their kindness!`
+        );
       } else {
-        alert("Alert marked as Returned!");
+        alert("Alert marked as Returned! Thank you for updating the community.");
       }
     } catch (err) {
       console.error(err);
       alert("Could not update status. Please try again.");
+    }
+  };
+
+  const handleFlag = async (item) => {
+    const ok = window.confirm("Report this post as spam, scam, or unsafe?");
+    if (!ok) return;
+    try {
+      await updateDoc(doc(db, "alerts", item.id), { flags: increment(1) });
+      alert("Thank you. This post has been flagged for review.");
+    } catch (err) {
+      console.error(err);
     }
   };
   const handleShare = (item) => {
@@ -177,6 +215,7 @@ export default function App() {
   };
 
   const filteredItems = items.filter((item) => {
+    if ((item.flags || 0) >= 3) return false;
     const matchesStatus = statusFilter === "All" || item.type === statusFilter;
     const matchesCat = categoryFilter === "All" || item.category === categoryFilter;
     const matchesLoc =
@@ -191,13 +230,15 @@ export default function App() {
     return matchesStatus && matchesCat && matchesLoc && matchesSearch;
   });
 
+  const displayedItems = filteredItems.slice(0, visibleCount);
+
   const localHeroes = heroes
     .filter(
       (h) =>
         !locationFilter.trim() ||
         h.location?.toLowerCase().includes(locationFilter.toLowerCase())
     )
-    .slice(0, 5);
+    .slice(0, 3);
 
   return (
     <>
@@ -222,27 +263,29 @@ export default function App() {
           </div>
         </div>
       </nav>
-
       <main className="container">
         <section className="hero">
           <h1>Reuniting people, pets, and valuables—wherever you are.</h1>
           <p>
-            No email or signup needed. Showing live alerts near your location—clear the location box to browse worldwide.
+            No email or signup needed. Showing recent alerts near your location—clear the location box to browse worldwide.
           </p>
           <div className="controls">
             <input
               type="text"
               placeholder="Search items, pets, names, or descriptions..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setVisibleCount(PAGE_SIZE); }}
             />
             <input
               type="text"
               placeholder="City or Country (e.g. Abuja, Nigeria)"
               value={locationFilter}
-              onChange={(e) => setLocationFilter(e.target.value)}
+              onChange={(e) => { setLocationFilter(e.target.value); setVisibleCount(PAGE_SIZE); }}
             />
-            <select value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+            <select
+              value={categoryFilter}
+              onChange={(e) => { setCategoryFilter(e.target.value); setVisibleCount(PAGE_SIZE); }}
+            >
               <option value="All">All Categories</option>
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>{c}</option>
@@ -250,48 +293,22 @@ export default function App() {
             </select>
           </div>
         </section>
+
         {localHeroes.length > 0 && (
-          <section
-            style={{
-              background: "#fffbeb",
-              border: "1px solid #fde68a",
-              borderRadius: "14px",
-              padding: "1rem 1.25rem",
-              marginBottom: "1.25rem",
-            }}
-          >
+          <section style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "14px", padding: "1rem 1.25rem", marginBottom: "1.25rem" }}>
             <div style={{ fontWeight: 700, color: "#92400e", marginBottom: "0.6rem", fontSize: "0.95rem" }}>
-              🏆 Celebrated Community Finders {locationFilter.trim() ? `in ${locationFilter}` : "Worldwide"}
+              🏆 Top Celebrated Finders {locationFilter.trim() ? `in ${locationFilter}` : "Worldwide"}
             </div>
             <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
               {localHeroes.map((hero) => (
-                <div
-                  key={hero.id}
-                  style={{
-                    background: "#fff",
-                    border: "1px solid #fcd34d",
-                    borderRadius: "10px",
-                    padding: "0.55rem 0.85rem",
-                    fontSize: "0.85rem",
-                  }}
-                >
+                <div key={hero.id} style={{ background: "#fff", border: "1px solid #fcd34d", borderRadius: "10px", padding: "0.55rem 0.85rem", fontSize: "0.85rem" }}>
                   <strong>{hero.name}</strong> ({hero.phoneDisplay}) ·{" "}
                   <span style={{ color: "#059669", fontWeight: 700 }}>
                     {hero.returnsCount} {hero.returnsCount === 1 ? "Return" : "Returns"}
                   </span>
                   {hero.returnsCount >= REWARD_MILESTONE && (
-                    <span
-                      style={{
-                        marginLeft: "0.45rem",
-                        background: "#fef3c7",
-                        color: "#92400e",
-                        padding: "0.1rem 0.45rem",
-                        borderRadius: "999px",
-                        fontSize: "0.75rem",
-                        fontWeight: 700,
-                      }}
-                    >
-                      Reward Eligible
+                    <span style={{ marginLeft: "0.45rem", background: "#fef3c7", color: "#92400e", padding: "0.1rem 0.45rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 700 }}>
+                      Community Hero
                     </span>
                   )}
                 </div>
@@ -302,89 +319,61 @@ export default function App() {
 
         <div className="tabs">
           {["All", "Lost", "Found"].map((tab) => (
-            <button
-              key={tab}
-              className={`tab ${statusFilter === tab ? "active" : ""}`}
-              onClick={() => setStatusFilter(tab)}
-            >
+            <button key={tab} className={`tab ${statusFilter === tab ? "active" : ""}`} onClick={() => { setStatusFilter(tab); setVisibleCount(PAGE_SIZE); }}>
               {tab === "All" ? "All Alerts" : `${tab} Only`}
             </button>
           ))}
         </div>
 
         {loading ? (
-          <p style={{ textAlign: "center", color: "var(--muted)", marginTop: "2rem" }}>
-            Loading live alerts...
-          </p>
+          <p style={{ textAlign: "center", color: "var(--muted)", marginTop: "2rem" }}>Loading live alerts...</p>
         ) : (
-          <section className="grid">
-            {filteredItems.map((item) => {
-              const isPriority = item.category === "Missing Person" || item.category === "Pets";
-              const isReturned = item.status === "returned";
-
-              return (
-                <article
-                  key={item.id}
-                  className={`card ${isPriority ? "urgent" : ""}`}
-                  style={{ opacity: isReturned ? 0.72 : 1 }}
-                >
-                  <div>
-                    <div className="badges">
-                      <span className={`badge ${item.type.toLowerCase()}`}>{item.type}</span>
-                      <span className="badge cat">{item.category}</span>
-                      {isReturned && (
-                        <span className="badge" style={{ background: "#dbeafe", color: "#1e40af" }}>
-                          ✓ Returned
-                        </span>
-                      )}
-                      {!isReturned && item.reward && (
-                        <span className="badge reward">Reward: {item.reward}</span>
-                      )}
+          <>
+            <section className="grid">
+              {displayedItems.map((item) => {
+                const isPriority = item.category === "Missing Person" || item.category === "Pets";
+                const isReturned = item.status === "returned";
+                return (
+                  <article key={item.id} className={`card ${isPriority ? "urgent" : ""}`} style={{ opacity: isReturned ? 0.72 : 1 }}>
+                    <div>
+                      <div className="badges">
+                        <span className={`badge ${item.type.toLowerCase()}`}>{item.type}</span>
+                        <span className="badge cat">{item.category}</span>
+                        {isReturned && <span className="badge" style={{ background: "#dbeafe", color: "#1e40af" }}>✓ Returned</span>}
+                        {!isReturned && item.reward && <span className="badge reward">Token: {item.reward}</span>}
+                      </div>
+                      <h3>{item.title}</h3>
+                      <p style={{ marginTop: "0.4rem" }}>{item.description}</p>
                     </div>
-                    <h3>{item.title}</h3>
-                    <p style={{ marginTop: "0.4rem" }}>{item.description}</p>
-                  </div>
-
-                  <div className="meta">
-                    <span>📍 {item.location}</span>
-                    <span>{item.posterName ? `${item.posterName} · ` : ""}{item.contact}</span>
-                    <div style={{ display: "flex", gap: "0.75rem" }}>
-                      {!isReturned && (
-                        <button
-                          type="button"
-                          onClick={() => handleMarkReturned(item)}
-                          style={{
-                            background: "none",
-                            border: "none",
-                            color: "#059669",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            padding: 0,
-                          }}
-                        >
-                          ✓ Mark Returned
+                    <div className="meta">
+                      <span>📍 {item.location}</span>
+                      <span>{item.posterName ? `${item.posterName} · ` : ""}{item.contact}</span>
+                      <div style={{ display: "flex", gap: "0.75rem" }}>
+                        {!isReturned && (
+                          <button type="button" onClick={() => handleMarkReturned(item)} style={{ background: "none", border: "none", color: "#059669", fontWeight: 700, cursor: "pointer", padding: 0 }}>
+                            ✓ Mark Returned
+                          </button>
+                        )}
+                        <button type="button" onClick={() => handleShare(item)} style={{ background: "none", border: "none", color: "var(--primary)", fontWeight: 700, cursor: "pointer", padding: 0 }}>
+                          Share ↗
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleShare(item)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          color: "var(--primary)",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          padding: 0,
-                        }}
-                      >
-                        Share ↗
-                      </button>
+                        <button type="button" onClick={() => handleFlag(item)} style={{ background: "none", border: "none", color: "#94a3b8", fontSize: "0.78rem", cursor: "pointer", padding: 0 }}>
+                          Flag
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </section>
+                  </article>
+                );
+              })}
+            </section>
+            {filteredItems.length > visibleCount && (
+              <div style={{ textAlign: "center", marginTop: "1.5rem" }}>
+                <button className="btn-ghost" onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}>
+                  Load More Alerts ({filteredItems.length - visibleCount} more)
+                </button>
+              </div>
+            )}
+          </>
         )}
 
         {!loading && filteredItems.length === 0 && (
@@ -392,6 +381,13 @@ export default function App() {
             No matching alerts here yet. Be the first to post one or clear the location filter to view global alerts!
           </p>
         )}
+
+        <footer style={{ marginTop: "3rem", paddingTop: "1.25rem", borderTop: "1px solid var(--border)", fontSize: "0.82rem", color: "var(--muted)", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+          <span>🛡️ Safety Tip: Always meet in a public, well-lit place. Never pay upfront fees to claim an item.</span>
+          <button type="button" onClick={() => setShowTerms(true)} style={{ background: "none", border: "none", color: "var(--primary)", fontWeight: 600, cursor: "pointer", padding: 0 }}>
+            Terms, Privacy & Disclaimer
+          </button>
+        </footer>
       </main>
 
       {showModal && (
@@ -417,7 +413,7 @@ export default function App() {
                 <input required placeholder="e.g., Golden Retriever or Black Leather Wallet" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
               </div>
               <div className="form-group">
-                <label>Description & Key Details</label>
+                <label>Description & Key Details (Do not post private ID/card numbers)</label>
                 <textarea required rows="3" placeholder="Where and when was it last seen or found?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </div>
               <div className="form-group">
@@ -426,8 +422,8 @@ export default function App() {
               </div>
               {form.type === "Lost" && (
                 <div className="form-group">
-                  <label>Optional Finder's Reward (Leave blank if none)</label>
-                  <input placeholder="e.g., ₦10,000 or $50" value={form.reward} onChange={(e) => setForm({ ...form, reward: e.target.value })} />
+                  <label>Optional Token of Appreciation (e.g., a drink/coffee or cash—leave blank if none)</label>
+                  <input placeholder="e.g., Bottle of Coke / ₦2,000 or $10" value={form.reward} onChange={(e) => setForm({ ...form, reward: e.target.value })} />
                 </div>
               )}
               <div className="form-group">
@@ -443,6 +439,24 @@ export default function App() {
                 <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? "Publishing..." : "Publish Alert"}</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showTerms && (
+        <div className="modal-backdrop" onClick={() => setShowTerms(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ marginBottom: "0.75rem" }}>Terms of Use & Safety Disclaimer</h2>
+            <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
+              LostnFound is an open community bulletin board connecting finders and owners. We do not take custody of items, verify ownership, or guarantee the accuracy of user posts.
+            </p>
+            <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
+              Any token of appreciation (such as a drink, coffee, or cash) offered by a poster is strictly a private arrangement between parties. Community Hero recognition and any platform appreciation gifts are awarded solely at LostnFound's discretion, subject to verification and available community support.
+            </p>
+            <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginBottom: "1rem" }}>
+              Always conduct handoffs in safe, public locations. For Missing Person alerts, always notify local law enforcement immediately.
+            </p>
+            <button className="btn-primary" onClick={() => setShowTerms(false)}>I Understand</button>
           </div>
         </div>
       )}
