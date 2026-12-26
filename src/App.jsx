@@ -10,8 +10,6 @@ import {
   setDoc,
   getDoc,
   updateDoc,
-  where,
-  getDocs,
   increment,
 } from "firebase/firestore";
 import { signInWithPopup, signOut, onAuthStateChanged } from "firebase/auth";
@@ -29,10 +27,17 @@ const CATEGORIES = [
 
 const REWARD_MILESTONE = 3;
 
+const normalizePhone = (phone) => phone.replace(/\D/g, "");
+const maskPhone = (phone) => {
+  const digits = normalizePhone(phone);
+  if (digits.length < 7) return phone;
+  return `${phone.slice(0, 5)}***${phone.slice(-3)}`;
+};
+
 export default function App() {
   const [user, setUser] = useState(null);
-  const [userProfile, setUserProfile] = useState({ returnsCount: 0 });
   const [items, setItems] = useState([]);
+  const [heroes, setHeroes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
@@ -48,31 +53,12 @@ export default function App() {
     description: "",
     location: "",
     reward: "",
+    posterName: "",
     contact: "",
   });
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
-      if (currentUser) {
-        const userRef = doc(db, "users", currentUser.uid);
-        const snap = await getDoc(userRef);
-        if (!snap.exists()) {
-          const initialProfile = {
-            name: currentUser.displayName || "Community Member",
-            email: currentUser.email.toLowerCase(),
-            returnsCount: 0,
-            createdAt: serverTimestamp(),
-          };
-          await setDoc(userRef, initialProfile);
-          setUserProfile(initialProfile);
-        } else {
-          setUserProfile(snap.data());
-        }
-      } else {
-        setUserProfile({ returnsCount: 0 });
-      }
-    });
+    const unsub = onAuthStateChanged(auth, (currentUser) => setUser(currentUser));
     return () => unsub();
   }, []);
 
@@ -88,54 +74,48 @@ export default function App() {
       })
       .catch(() => {});
   }, []);
-
   useEffect(() => {
     const q = query(collection(db, "alerts"), orderBy("createdAt", "desc"));
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      const liveItems = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setItems(liveItems);
+      setItems(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
       setLoading(false);
     });
     return () => unsubscribe();
   }, []);
+
+  useEffect(() => {
+    const q = query(collection(db, "returnees"), orderBy("returnsCount", "desc"));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      setHeroes(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+    });
+    return () => unsubscribe();
+  }, []);
+
   const handleLogin = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      alert("Sign-in popup closed or blocked. Please try again.");
-      console.error(err);
+    } catch {
+      alert("Sign-in popup closed or blocked. You can still post without signing in!");
     }
   };
 
   const handleLogout = () => signOut(auth);
 
-  const openReportModal = () => {
-    if (!user) {
-      alert("Please sign in with Google first so your alert and returnee rewards stay linked to your account.");
-      handleLogin();
-      return;
-    }
-    setShowModal(true);
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!user) return;
     setSubmitting(true);
     try {
       await addDoc(collection(db, "alerts"), {
         ...form,
         reward: form.type === "Lost" ? form.reward.trim() : "",
         status: "open",
-        authorId: user.uid,
-        authorName: user.displayName || "Member",
-        authorReturns: userProfile.returnsCount || 0,
+        authorId: user ? user.uid : "guest",
         createdAt: serverTimestamp(),
       });
       setShowModal(false);
-      setForm({ ...form, title: "", description: "", reward: "", contact: "" });
+      setForm({ ...form, title: "", description: "", reward: "", posterName: "", contact: "" });
     } catch (err) {
-      alert("Could not publish alert. Please try again.");
+      alert("Could not publish alert. Please check your connection and try again.");
       console.error(err);
     } finally {
       setSubmitting(false);
@@ -143,10 +123,10 @@ export default function App() {
   };
 
   const handleMarkReturned = async (item) => {
-    const returneeEmail = window.prompt(
-      "Awesome news! If a community member returned this item, enter their Google email below to credit +1 Verified Return toward their reward milestone (or leave blank):"
+    const returneePhone = window.prompt(
+      "Awesome news! Enter the Returnee's Phone / WhatsApp number to credit +1 Verified Return toward their reward milestone (or leave blank):"
     );
-    if (returneeEmail === null) return;
+    if (returneePhone === null) return;
 
     try {
       await updateDoc(doc(db, "alerts", item.id), {
@@ -154,30 +134,39 @@ export default function App() {
         returnedAt: serverTimestamp(),
       });
 
-      if (returneeEmail.trim()) {
-        const q = query(
-          collection(db, "users"),
-          where("email", "==", returneeEmail.trim().toLowerCase())
-        );
-        const match = await getDocs(q);
-        if (!match.empty) {
-          const returneeDoc = match.docs[0];
-          await updateDoc(doc(db, "users", returneeDoc.id), {
+      const phoneKey = normalizePhone(returneePhone);
+      if (phoneKey.length >= 6) {
+        const returneeName =
+          window.prompt("What is the Returnee's Name (to celebrate them on our Community Heroes board)?") ||
+          "Community Hero";
+        const heroRef = doc(db, "returnees", phoneKey);
+        const snap = await getDoc(heroRef);
+
+        if (snap.exists()) {
+          await updateDoc(heroRef, {
+            name: returneeName.trim() || snap.data().name,
+            location: item.location,
             returnsCount: increment(1),
+            updatedAt: serverTimestamp(),
           });
-          alert("Item marked as Returned, and +1 Verified Return was credited to the returnee!");
         } else {
-          alert("Item marked as Returned! (No LostnFound account was found for that email yet.)");
+          await setDoc(heroRef, {
+            name: returneeName.trim(),
+            phoneDisplay: maskPhone(returneePhone.trim()),
+            location: item.location,
+            returnsCount: 1,
+            updatedAt: serverTimestamp(),
+          });
         }
+        alert(`Celebrated! ${returneeName.trim()} now has +1 Verified Return in ${item.location}.`);
       } else {
-        alert("Item marked as Returned!");
+        alert("Alert marked as Returned!");
       }
     } catch (err) {
       console.error(err);
       alert("Could not update status. Please try again.");
     }
   };
-
   const handleShare = (item) => {
     const shareText = `${item.type.toUpperCase()} (${item.category}): ${item.title} in ${item.location}. ${item.description} — View on LostnFound: ${window.location.href}`;
     if (navigator.share) {
@@ -202,8 +191,13 @@ export default function App() {
     return matchesStatus && matchesCat && matchesLoc && matchesSearch;
   });
 
-  const returnsCount = userProfile?.returnsCount || 0;
-  const isRewardEligible = returnsCount >= REWARD_MILESTONE;
+  const localHeroes = heroes
+    .filter(
+      (h) =>
+        !locationFilter.trim() ||
+        h.location?.toLowerCase().includes(locationFilter.toLowerCase())
+    )
+    .slice(0, 5);
 
   return (
     <>
@@ -212,49 +206,28 @@ export default function App() {
           <div className="brand">
             LostnFound <span>Global Community</span>
           </div>
-
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
             {user ? (
-              <>
-                <span
-                  style={{
-                    fontSize: "0.82rem",
-                    background: isRewardEligible ? "#fef3c7" : "#f1f5f9",
-                    color: isRewardEligible ? "#92400e" : "#334155",
-                    padding: "0.35rem 0.7rem",
-                    borderRadius: "999px",
-                    fontWeight: 600,
-                  }}
-                >
-                  {isRewardEligible
-                    ? `🏆 Community Hero (${returnsCount} Returns)`
-                    : `⭐ ${returnsCount}/${REWARD_MILESTONE} Returns`}
-                </span>
-                <button className="btn-primary" onClick={openReportModal}>
-                  + Report Alert
-                </button>
-                <button className="btn-ghost" onClick={handleLogout}>
-                  Sign Out
-                </button>
-              </>
+              <button className="btn-ghost" onClick={handleLogout}>
+                Sign Out ({user.displayName?.split(" ")[0]})
+              </button>
             ) : (
-              <>
-                <button className="btn-ghost" onClick={handleLogin}>
-                  Sign in with Google
-                </button>
-                <button className="btn-primary" onClick={openReportModal}>
-                  + Report Alert
-                </button>
-              </>
+              <button className="btn-ghost" onClick={handleLogin}>
+                Optional Sign-In
+              </button>
             )}
+            <button className="btn-primary" onClick={() => setShowModal(true)}>
+              + Report Lost / Found
+            </button>
           </div>
         </div>
       </nav>
+
       <main className="container">
         <section className="hero">
           <h1>Reuniting people, pets, and valuables—wherever you are.</h1>
           <p>
-            Showing live alerts near your location. Clear the location box to browse worldwide.
+            No email or signup needed. Showing live alerts near your location—clear the location box to browse worldwide.
           </p>
           <div className="controls">
             <input
@@ -277,6 +250,55 @@ export default function App() {
             </select>
           </div>
         </section>
+        {localHeroes.length > 0 && (
+          <section
+            style={{
+              background: "#fffbeb",
+              border: "1px solid #fde68a",
+              borderRadius: "14px",
+              padding: "1rem 1.25rem",
+              marginBottom: "1.25rem",
+            }}
+          >
+            <div style={{ fontWeight: 700, color: "#92400e", marginBottom: "0.6rem", fontSize: "0.95rem" }}>
+              🏆 Celebrated Community Finders {locationFilter.trim() ? `in ${locationFilter}` : "Worldwide"}
+            </div>
+            <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
+              {localHeroes.map((hero) => (
+                <div
+                  key={hero.id}
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #fcd34d",
+                    borderRadius: "10px",
+                    padding: "0.55rem 0.85rem",
+                    fontSize: "0.85rem",
+                  }}
+                >
+                  <strong>{hero.name}</strong> ({hero.phoneDisplay}) ·{" "}
+                  <span style={{ color: "#059669", fontWeight: 700 }}>
+                    {hero.returnsCount} {hero.returnsCount === 1 ? "Return" : "Returns"}
+                  </span>
+                  {hero.returnsCount >= REWARD_MILESTONE && (
+                    <span
+                      style={{
+                        marginLeft: "0.45rem",
+                        background: "#fef3c7",
+                        color: "#92400e",
+                        padding: "0.1rem 0.45rem",
+                        borderRadius: "999px",
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                      }}
+                    >
+                      Reward Eligible
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         <div className="tabs">
           {["All", "Lost", "Found"].map((tab) => (
@@ -299,7 +321,6 @@ export default function App() {
             {filteredItems.map((item) => {
               const isPriority = item.category === "Missing Person" || item.category === "Pets";
               const isReturned = item.status === "returned";
-              const isOwner = user && item.authorId === user.uid;
 
               return (
                 <article
@@ -319,11 +340,6 @@ export default function App() {
                       {!isReturned && item.reward && (
                         <span className="badge reward">Reward: {item.reward}</span>
                       )}
-                      {item.authorReturns >= REWARD_MILESTONE && (
-                        <span className="badge" style={{ background: "#fef3c7", color: "#92400e" }}>
-                          🏆 Trusted Returnee
-                        </span>
-                      )}
                     </div>
                     <h3>{item.title}</h3>
                     <p style={{ marginTop: "0.4rem" }}>{item.description}</p>
@@ -331,9 +347,9 @@ export default function App() {
 
                   <div className="meta">
                     <span>📍 {item.location}</span>
-                    <span>{item.contact}</span>
+                    <span>{item.posterName ? `${item.posterName} · ` : ""}{item.contact}</span>
                     <div style={{ display: "flex", gap: "0.75rem" }}>
-                      {isOwner && !isReturned && (
+                      {!isReturned && (
                         <button
                           type="button"
                           onClick={() => handleMarkReturned(item)}
@@ -385,86 +401,46 @@ export default function App() {
             <form onSubmit={handleSubmit}>
               <div className="form-group">
                 <label>Alert Type</label>
-                <select
-                  value={form.type}
-                  onChange={(e) => setForm({ ...form, type: e.target.value })}
-                >
+                <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
                   <option value="Lost">I Lost Something / Someone</option>
                   <option value="Found">I Found Something / Someone</option>
                 </select>
               </div>
-
               <div className="form-group">
                 <label>Category</label>
-                <select
-                  value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
-                >
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
+                <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>
-
               <div className="form-group">
                 <label>Title</label>
-                <input
-                  required
-                  placeholder="e.g., Golden Retriever or Black Leather Wallet"
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                />
+                <input required placeholder="e.g., Golden Retriever or Black Leather Wallet" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
               </div>
-
               <div className="form-group">
                 <label>Description & Key Details</label>
-                <textarea
-                  required
-                  rows="3"
-                  placeholder="Where and when was it last seen or found?"
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                />
+                <textarea required rows="3" placeholder="Where and when was it last seen or found?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </div>
-
               <div className="form-group">
                 <label>City & Country</label>
-                <input
-                  required
-                  placeholder="e.g., Abuja, Nigeria"
-                  value={form.location}
-                  onChange={(e) => setForm({ ...form, location: e.target.value })}
-                />
+                <input required placeholder="e.g., Abuja, Nigeria" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
               </div>
-
               {form.type === "Lost" && (
                 <div className="form-group">
                   <label>Optional Finder's Reward (Leave blank if none)</label>
-                  <input
-                    placeholder="e.g., ₦10,000 or $50"
-                    value={form.reward}
-                    onChange={(e) => setForm({ ...form, reward: e.target.value })}
-                  />
+                  <input placeholder="e.g., ₦10,000 or $50" value={form.reward} onChange={(e) => setForm({ ...form, reward: e.target.value })} />
                 </div>
               )}
-
               <div className="form-group">
-                <label>How to Reach You (Phone, WhatsApp, or Email)</label>
-                <input
-                  required
-                  placeholder="e.g., WhatsApp: +234..."
-                  value={form.contact}
-                  onChange={(e) => setForm({ ...form, contact: e.target.value })}
-                />
+                <label>Your Name</label>
+                <input required placeholder="e.g., Canice" value={form.posterName} onChange={(e) => setForm({ ...form, posterName: e.target.value })} />
               </div>
-
+              <div className="form-group">
+                <label>Phone / WhatsApp Number</label>
+                <input required placeholder="e.g., +234 800 000 0000" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} />
+              </div>
               <div className="modal-actions">
-                <button type="button" className="btn-ghost" onClick={() => setShowModal(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={submitting}>
-                  {submitting ? "Publishing..." : "Publish Alert"}
-                </button>
+                <button type="button" className="btn-ghost" onClick={() => setShowModal(false)}>Cancel</button>
+                <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? "Publishing..." : "Publish Alert"}</button>
               </div>
             </form>
           </div>
