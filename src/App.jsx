@@ -270,31 +270,17 @@ export default function App() {
     }
   };
 
-  const filteredItems = items.filter((item) => {
-    if ((item.flags || 0) >= 3) return false;
-    const matchesStatus = statusFilter === "All" || item.type === statusFilter;
-    const matchesCat = categoryFilter === "All" || item.category === categoryFilter;
-    const matchesLoc =
-      !locationFilter.trim() ||
-      item.location?.toLowerCase().includes(locationFilter.toLowerCase());
-    const q = search.toLowerCase();
-    const matchesSearch =
-      !q ||
-      item.title?.toLowerCase().includes(q) ||
-      item.description?.toLowerCase().includes(q) ||
-      item.category?.toLowerCase().includes(q);
-    return matchesStatus && matchesCat && matchesLoc && matchesSearch;
+  const [showSupport, setShowSupport] = useState(false);
+
+  // Paste your real Paystack / BuyMeACoffee links inside the quotes whenever ready
+  const PAYSTACK_LINK = "";
+  const GLOBAL_COFFEE_LINK = "";
+
+  const sortedItems = [...displayedItems].sort((a, b) => {
+    const aUrgent = a.isUrgent && a.status !== "returned" ? 1 : 0;
+    const bUrgent = b.isUrgent && b.status !== "returned" ? 1 : 0;
+    return bUrgent - aUrgent;
   });
-
-  const displayedItems = filteredItems.slice(0, visibleCount);
-
-  const localHeroes = heroes
-    .filter(
-      (h) =>
-        !locationFilter.trim() ||
-        h.location?.toLowerCase().includes(locationFilter.toLowerCase())
-    )
-    .slice(0, 3);
 
   return (
     <>
@@ -305,6 +291,22 @@ export default function App() {
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
             <div id="google_translate_element" />
+            <button
+              type="button"
+              onClick={() => setShowSupport(true)}
+              style={{
+                background: "#fffbeb",
+                color: "#92400e",
+                border: "1px solid #fcd34d",
+                padding: "0.55rem 0.9rem",
+                borderRadius: "10px",
+                fontWeight: 700,
+                cursor: "pointer",
+                fontSize: "0.88rem",
+              }}
+            >
+              ☕ Buy Community a Drink
+            </button>
             {user ? (
               <button className="btn-ghost" onClick={handleLogout}>
                 Sign Out ({user.displayName?.split(" ")[0]})
@@ -351,7 +353,6 @@ export default function App() {
             </select>
           </div>
         </section>
-
         {localHeroes.length > 0 && (
           <section style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "14px", padding: "1rem 1.25rem", marginBottom: "1.25rem" }}>
             <div style={{ fontWeight: 700, color: "#92400e", marginBottom: "0.6rem", fontSize: "0.95rem" }}>
@@ -388,8 +389,8 @@ export default function App() {
         ) : (
           <>
             <section className="grid">
-              {displayedItems.map((item) => {
-                const isPriority = item.category === "Missing Person" || item.category === "Pets";
+              {sortedItems.map((item) => {
+                const isPriority = item.isUrgent || item.category === "Missing Person" || item.category === "Pets";
                 const isReturned = item.status === "returned";
                 return (
                   <article key={item.id} className={`card ${isPriority ? "urgent" : ""}`} style={{ opacity: isReturned ? 0.72 : 1 }}>
@@ -404,6 +405,9 @@ export default function App() {
                       <div className="badges">
                         <span className={`badge ${item.type.toLowerCase()}`}>{item.type}</span>
                         <span className="badge cat">{item.category}</span>
+                        {!isReturned && item.isUrgent && (
+                          <span className="badge" style={{ background: "#fef3c7", color: "#92400e" }}>⚡ Urgent Spotlight</span>
+                        )}
                         {isReturned && <span className="badge" style={{ background: "#dbeafe", color: "#1e40af" }}>✓ Returned</span>}
                         {!isReturned && item.reward && <span className="badge reward">Token: {item.reward}</span>}
                       </div>
@@ -417,6 +421,11 @@ export default function App() {
                         {!isReturned && (
                           <button type="button" onClick={() => handleMarkReturned(item)} style={{ background: "none", border: "none", color: "#059669", fontWeight: 700, cursor: "pointer", padding: 0 }}>
                             ✓ Mark Returned
+                          </button>
+                        )}
+                        {isReturned && (
+                          <button type="button" onClick={() => setShowSupport(true)} style={{ background: "none", border: "none", color: "#b45309", fontWeight: 700, cursor: "pointer", padding: 0 }}>
+                            ☕ Say Thanks
                           </button>
                         )}
                         <button type="button" onClick={() => handleShare(item)} style={{ background: "none", border: "none", color: "var(--primary)", fontWeight: 700, cursor: "pointer", padding: 0 }}>
@@ -441,7 +450,6 @@ export default function App() {
             )}
           </>
         )}
-
         {!loading && filteredItems.length === 0 && (
           <p style={{ textAlign: "center", color: "var(--muted)", marginTop: "2rem" }}>
             No matching alerts here yet. Be the first to post one or clear the location filter to view global alerts!
@@ -450,9 +458,14 @@ export default function App() {
 
         <footer style={{ marginTop: "3rem", paddingTop: "1.25rem", borderTop: "1px solid var(--border)", fontSize: "0.82rem", color: "var(--muted)", display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
           <span>🛡️ Safety Tip: Always meet in a public, well-lit place. Never pay upfront fees to claim an item.</span>
-          <button type="button" onClick={() => setShowTerms(true)} style={{ background: "none", border: "none", color: "var(--primary)", fontWeight: 600, cursor: "pointer", padding: 0 }}>
-            Terms, Privacy & Disclaimer
-          </button>
+          <div style={{ display: "flex", gap: "1rem" }}>
+            <button type="button" onClick={() => setShowSupport(true)} style={{ background: "none", border: "none", color: "#b45309", fontWeight: 600, cursor: "pointer", padding: 0 }}>
+              Support & Urgent Spotlight
+            </button>
+            <button type="button" onClick={() => setShowTerms(true)} style={{ background: "none", border: "none", color: "var(--primary)", fontWeight: 600, cursor: "pointer", padding: 0 }}>
+              Terms, Privacy & Disclaimer
+            </button>
+          </div>
         </footer>
       </main>
 
@@ -494,10 +507,24 @@ export default function App() {
                 <input required placeholder="e.g., Abuja, Nigeria" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
               </div>
               {form.type === "Lost" && (
-                <div className="form-group">
-                  <label>Optional Token of Appreciation ({currencySymbol} local currency)</label>
-                  <input placeholder={`e.g., Bottle of Coke / ${currencySymbol}2,000`} value={form.reward} onChange={(e) => setForm({ ...form, reward: e.target.value })} />
-                </div>
+                <>
+                  <div className="form-group">
+                    <label>Optional Token of Appreciation ({currencySymbol} local currency)</label>
+                    <input placeholder={`e.g., Bottle of Coke / ${currencySymbol}2,000`} value={form.reward} onChange={(e) => setForm({ ...form, reward: e.target.value })} />
+                  </div>
+                  <div className="form-group" style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <input
+                      type="checkbox"
+                      id="urgentCheck"
+                      style={{ width: "auto" }}
+                      checked={!!form.isUrgent}
+                      onChange={(e) => setForm({ ...form, isUrgent: e.target.checked })}
+                    />
+                    <label htmlFor="urgentCheck" style={{ margin: 0 }}>
+                      ⚡ Pin as Urgent Spotlight (pins alert to the top of your city feed)
+                    </label>
+                  </div>
+                </>
               )}
               <div className="form-group">
                 <label>Your Name</label>
@@ -512,6 +539,38 @@ export default function App() {
                 <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? "Publishing..." : "Publish Alert"}</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showSupport && (
+        <div className="modal-backdrop" onClick={() => setShowSupport(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ marginBottom: "0.65rem" }}>☕ Buy the Community a Drink</h2>
+            <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginBottom: "0.9rem" }}>
+              Posting and searching on LostnFound is <strong>100% free</strong>. If this community helped you recover something—or you want to sponsor appreciation gifts for verified <strong>Community Heroes</strong>—chip in the equivalent of a bottle of Coke or cup of coffee!
+            </p>
+            <div style={{ display: "grid", gap: "0.65rem", marginBottom: "1rem" }}>
+              {PAYSTACK_LINK ? (
+                <a href={PAYSTACK_LINK} target="_blank" rel="noreferrer" className="btn-primary" style={{ textAlign: "center", textDecoration: "none", display: "block" }}>
+                  🇳🇬 Support in Naira / Africa (Paystack)
+                </a>
+              ) : (
+                <div style={{ padding: "0.7rem", background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: "10px", fontSize: "0.85rem", color: "var(--muted)", textAlign: "center" }}>
+                  🇳🇬 Naira / Paystack Community Tip Jar — Launching Soon!
+                </div>
+              )}
+              {GLOBAL_COFFEE_LINK ? (
+                <a href={GLOBAL_COFFEE_LINK} target="_blank" rel="noreferrer" style={{ textAlign: "center", textDecoration: "none", display: "block", background: "#fffbeb", color: "#92400e", border: "1px solid #fcd34d", padding: "0.65rem 1rem", borderRadius: "10px", fontWeight: 700 }}>
+                  🌍 Support Globally in USD / GBP / EUR
+                </a>
+              ) : (
+                <div style={{ padding: "0.7rem", background: "#fffbeb", border: "1px dashed #fcd34d", borderRadius: "10px", fontSize: "0.85rem", color: "#92400e", textAlign: "center" }}>
+                  🌍 Global USD / GBP Support Link — Launching Soon!
+                </div>
+              )}
+            </div>
+            <button className="btn-ghost" onClick={() => setShowSupport(false)}>Close</button>
           </div>
         </div>
       )}
