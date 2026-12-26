@@ -48,7 +48,6 @@ const maskPhone = (phone) => {
 };
 const generatePin = () => Math.floor(1000 + Math.random() * 9000).toString();
 
-// Compress selected image in browser to ~50KB Base64 string (free, fast, no Storage billing needed)
 const compressImage = (file) =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -70,6 +69,9 @@ const compressImage = (file) =>
     };
     reader.onerror = reject;
   });
+// Paste your real Paystack / BuyMeACoffee links inside the quotes whenever ready
+const PAYSTACK_LINK = "";
+const GLOBAL_COFFEE_LINK = "";
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -84,6 +86,7 @@ export default function App() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [showModal, setShowModal] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [photoPreview, setPhotoPreview] = useState("");
 
@@ -94,6 +97,7 @@ export default function App() {
     description: "",
     location: "",
     reward: "",
+    isUrgent: false,
     posterName: "",
     contact: "",
   });
@@ -118,7 +122,6 @@ export default function App() {
       })
       .catch(() => {});
   }, []);
-
   useEffect(() => {
     const q = query(collection(db, "alerts"), orderBy("createdAt", "desc"));
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -165,6 +168,7 @@ export default function App() {
       await addDoc(collection(db, "alerts"), {
         ...form,
         reward: form.type === "Lost" ? form.reward.trim() : "",
+        isUrgent: form.type === "Lost" ? !!form.isUrgent : false,
         photoUrl: photoPreview || "",
         status: "open",
         managePin,
@@ -174,7 +178,15 @@ export default function App() {
       });
       setShowModal(false);
       setPhotoPreview("");
-      setForm({ ...form, title: "", description: "", reward: "", posterName: "", contact: "" });
+      setForm({
+        ...form,
+        title: "",
+        description: "",
+        reward: "",
+        isUrgent: false,
+        posterName: "",
+        contact: "",
+      });
       alert(
         `Alert Published!\n\nYour 4-Digit Management PIN is: ${managePin}\n\nPlease note or screenshot this PIN—you will need it to mark your item as Returned later.`
       );
@@ -185,7 +197,6 @@ export default function App() {
       setSubmitting(false);
     }
   };
-
   const handleMarkReturned = async (item) => {
     if (item.managePin) {
       const enteredPin = window.prompt("Enter your 4-Digit Management PIN to mark this alert as Returned:");
@@ -260,7 +271,6 @@ export default function App() {
       console.error(err);
     }
   };
-
   const handleShare = (item) => {
     const shareText = `${item.type.toUpperCase()} (${item.category}): ${item.title} in ${item.location}. ${item.description} — View on LostnFound: ${window.location.href}`;
     if (navigator.share) {
@@ -270,17 +280,37 @@ export default function App() {
     }
   };
 
-  const [showSupport, setShowSupport] = useState(false);
+  const filteredItems = items.filter((item) => {
+    if ((item.flags || 0) >= 3) return false;
+    const matchesStatus = statusFilter === "All" || item.type === statusFilter;
+    const matchesCat = categoryFilter === "All" || item.category === categoryFilter;
+    const matchesLoc =
+      !locationFilter.trim() ||
+      item.location?.toLowerCase().includes(locationFilter.toLowerCase());
+    const q = search.toLowerCase();
+    const matchesSearch =
+      !q ||
+      item.title?.toLowerCase().includes(q) ||
+      item.description?.toLowerCase().includes(q) ||
+      item.category?.toLowerCase().includes(q);
+    return matchesStatus && matchesCat && matchesLoc && matchesSearch;
+  });
 
-  // Paste your real Paystack / BuyMeACoffee links inside the quotes whenever ready
-  const PAYSTACK_LINK = "";
-  const GLOBAL_COFFEE_LINK = "";
-
-  const sortedItems = [...displayedItems].sort((a, b) => {
+  const sortedItems = [...filteredItems].sort((a, b) => {
     const aUrgent = a.isUrgent && a.status !== "returned" ? 1 : 0;
     const bUrgent = b.isUrgent && b.status !== "returned" ? 1 : 0;
     return bUrgent - aUrgent;
   });
+
+  const displayedItems = sortedItems.slice(0, visibleCount);
+
+  const localHeroes = heroes
+    .filter(
+      (h) =>
+        !locationFilter.trim() ||
+        h.location?.toLowerCase().includes(locationFilter.toLowerCase())
+    )
+    .slice(0, 3);
 
   return (
     <>
@@ -322,7 +352,6 @@ export default function App() {
           </div>
         </div>
       </nav>
-
       <main className="container">
         <section className="hero">
           <h1>Reuniting people, pets, and valuables—wherever you are.</h1>
@@ -353,6 +382,7 @@ export default function App() {
             </select>
           </div>
         </section>
+
         {localHeroes.length > 0 && (
           <section style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "14px", padding: "1rem 1.25rem", marginBottom: "1.25rem" }}>
             <div style={{ fontWeight: 700, color: "#92400e", marginBottom: "0.6rem", fontSize: "0.95rem" }}>
@@ -389,7 +419,7 @@ export default function App() {
         ) : (
           <>
             <section className="grid">
-              {sortedItems.map((item) => {
+              {displayedItems.map((item) => {
                 const isPriority = item.isUrgent || item.category === "Missing Person" || item.category === "Pets";
                 const isReturned = item.status === "returned";
                 return (
@@ -440,17 +470,17 @@ export default function App() {
                 );
               })}
             </section>
-
-            {filteredItems.length > visibleCount && (
+            {sortedItems.length > visibleCount && (
               <div style={{ textAlign: "center", marginTop: "1.5rem" }}>
                 <button className="btn-ghost" onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}>
-                  Load More Alerts ({filteredItems.length - visibleCount} more)
+                  Load More Alerts ({sortedItems.length - visibleCount} more)
                 </button>
               </div>
             )}
           </>
         )}
-        {!loading && filteredItems.length === 0 && (
+
+        {!loading && sortedItems.length === 0 && (
           <p style={{ textAlign: "center", color: "var(--muted)", marginTop: "2rem" }}>
             No matching alerts here yet. Be the first to post one or clear the location filter to view global alerts!
           </p>
