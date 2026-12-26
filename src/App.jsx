@@ -28,6 +28,18 @@ const CATEGORIES = [
 const REWARD_MILESTONE = 3;
 const PAGE_SIZE = 12;
 
+const CURRENCY_SYMBOLS = {
+  NGN: "₦",
+  USD: "$",
+  GBP: "£",
+  EUR: "€",
+  GHS: "₵",
+  KES: "KSh ",
+  ZAR: "R",
+  CAD: "CA$",
+  INR: "₹",
+};
+
 const normalizePhone = (phone) => phone.replace(/\D/g, "");
 const maskPhone = (phone) => {
   const digits = normalizePhone(phone);
@@ -36,6 +48,29 @@ const maskPhone = (phone) => {
 };
 const generatePin = () => Math.floor(1000 + Math.random() * 9000).toString();
 
+// Compress selected image in browser to ~50KB Base64 string (free, fast, no Storage billing needed)
+const compressImage = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target.result;
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const maxWidth = 600;
+        const scale = Math.min(1, maxWidth / img.width);
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.65));
+      };
+      img.onerror = reject;
+    };
+    reader.onerror = reject;
+  });
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [items, setItems] = useState([]);
@@ -43,12 +78,14 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [locationFilter, setLocationFilter] = useState("");
+  const [currencySymbol, setCurrencySymbol] = useState("₦");
   const [statusFilter, setStatusFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [showModal, setShowModal] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState("");
 
   const [form, setForm] = useState({
     type: "Lost",
@@ -65,6 +102,7 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (currentUser) => setUser(currentUser));
     return () => unsub();
   }, []);
+
   useEffect(() => {
     fetch("https://ipapi.co")
       .then((res) => res.json())
@@ -73,6 +111,9 @@ export default function App() {
           const detected = `${data.city}, ${data.country_name}`;
           setLocationFilter(detected);
           setForm((prev) => ({ ...prev, location: detected }));
+        }
+        if (data?.currency) {
+          setCurrencySymbol(CURRENCY_SYMBOLS[data.currency] || `${data.currency} `);
         }
       })
       .catch(() => {});
@@ -105,6 +146,17 @@ export default function App() {
 
   const handleLogout = () => signOut(auth);
 
+  const handlePhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImage(file);
+      setPhotoPreview(compressed);
+    } catch {
+      alert("Could not process that image. Please try another photo.");
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
@@ -113,6 +165,7 @@ export default function App() {
       await addDoc(collection(db, "alerts"), {
         ...form,
         reward: form.type === "Lost" ? form.reward.trim() : "",
+        photoUrl: photoPreview || "",
         status: "open",
         managePin,
         flags: 0,
@@ -120,17 +173,19 @@ export default function App() {
         createdAt: serverTimestamp(),
       });
       setShowModal(false);
+      setPhotoPreview("");
       setForm({ ...form, title: "", description: "", reward: "", posterName: "", contact: "" });
       alert(
         `Alert Published!\n\nYour 4-Digit Management PIN is: ${managePin}\n\nPlease note or screenshot this PIN—you will need it to mark your item as Returned later.`
       );
     } catch (err) {
-      alert("Could not publish alert. Please check your connection and try again.");
+      alert("Could not publish alert. If you attached a photo, try a smaller image.");
       console.error(err);
     } finally {
       setSubmitting(false);
     }
   };
+
   const handleMarkReturned = async (item) => {
     if (item.managePin) {
       const enteredPin = window.prompt("Enter your 4-Digit Management PIN to mark this alert as Returned:");
@@ -205,6 +260,7 @@ export default function App() {
       console.error(err);
     }
   };
+
   const handleShare = (item) => {
     const shareText = `${item.type.toUpperCase()} (${item.category}): ${item.title} in ${item.location}. ${item.description} — View on LostnFound: ${window.location.href}`;
     if (navigator.share) {
@@ -248,6 +304,7 @@ export default function App() {
             LostnFound <span>Global Community</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+            <div id="google_translate_element" />
             {user ? (
               <button className="btn-ghost" onClick={handleLogout}>
                 Sign Out ({user.displayName?.split(" ")[0]})
@@ -263,6 +320,7 @@ export default function App() {
           </div>
         </div>
       </nav>
+
       <main className="container">
         <section className="hero">
           <h1>Reuniting people, pets, and valuables—wherever you are.</h1>
@@ -336,6 +394,13 @@ export default function App() {
                 return (
                   <article key={item.id} className={`card ${isPriority ? "urgent" : ""}`} style={{ opacity: isReturned ? 0.72 : 1 }}>
                     <div>
+                      {item.photoUrl && (
+                        <img
+                          src={item.photoUrl}
+                          alt={item.title}
+                          style={{ width: "100%", height: "170px", objectFit: "cover", borderRadius: "10px", marginBottom: "0.75rem" }}
+                        />
+                      )}
                       <div className="badges">
                         <span className={`badge ${item.type.toLowerCase()}`}>{item.type}</span>
                         <span className="badge cat">{item.category}</span>
@@ -366,6 +431,7 @@ export default function App() {
                 );
               })}
             </section>
+
             {filteredItems.length > visibleCount && (
               <div style={{ textAlign: "center", marginTop: "1.5rem" }}>
                 <button className="btn-ghost" onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}>
@@ -417,13 +483,20 @@ export default function App() {
                 <textarea required rows="3" placeholder="Where and when was it last seen or found?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </div>
               <div className="form-group">
+                <label>Optional Photo (Auto-compressed for fast upload)</label>
+                <input type="file" accept="image/*" onChange={handlePhotoChange} />
+                {photoPreview && (
+                  <img src={photoPreview} alt="Preview" style={{ width: "100%", maxHeight: "140px", objectFit: "cover", borderRadius: "8px", marginTop: "0.5rem" }} />
+                )}
+              </div>
+              <div className="form-group">
                 <label>City & Country</label>
                 <input required placeholder="e.g., Abuja, Nigeria" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
               </div>
               {form.type === "Lost" && (
                 <div className="form-group">
-                  <label>Optional Token of Appreciation (e.g., a drink/coffee or cash—leave blank if none)</label>
-                  <input placeholder="e.g., Bottle of Coke / ₦2,000 or $10" value={form.reward} onChange={(e) => setForm({ ...form, reward: e.target.value })} />
+                  <label>Optional Token of Appreciation ({currencySymbol} local currency)</label>
+                  <input placeholder={`e.g., Bottle of Coke / ${currencySymbol}2,000`} value={form.reward} onChange={(e) => setForm({ ...form, reward: e.target.value })} />
                 </div>
               )}
               <div className="form-group">
