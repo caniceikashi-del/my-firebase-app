@@ -70,8 +70,8 @@ const compressImage = (file) =>
     reader.onerror = reject;
   });
 // Paste your real Paystack / BuyMeACoffee links inside the quotes whenever ready
-const PAYSTACK_LINK = "https://selar.com/showlove/canice-ikashi1";
-const GLOBAL_COFFEE_LINK = "https://selar.com/showlove/canice-ikashi1";
+const PAYSTACK_LINK = "https://selar.com/showlove/lost-n-found1";
+const GLOBAL_COFFEE_LINK = "https://selar.com/showlove/lost-n-found1";
 
 export default function App() {
   const [user, setUser] = useState(null);
