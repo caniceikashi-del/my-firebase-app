@@ -69,7 +69,6 @@ const compressImage = (file) =>
     };
     reader.onerror = reject;
   });
-// Paste your real Paystack / BuyMeACoffee links inside the quotes whenever ready
 const PAYSTACK_LINK = "https://selar.com/showlove/lost-n-found1";
 const GLOBAL_COFFEE_LINK = "https://selar.com/showlove/lost-n-found1";
 
@@ -317,6 +316,11 @@ export default function App() {
       <nav className="navbar">
         <div className="nav-inner">
           <div className="brand">
+            <img
+              src="/logo.png"
+              alt="LostnFound Logo"
+              style={{ width: "32px", height: "32px", borderRadius: "50%", objectFit: "cover" }}
+            />
             LostnFound <span>Global Community</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
@@ -581,24 +585,12 @@ export default function App() {
               Posting and searching on LostnFound is <strong>100% free</strong>. If this community helped you recover something—or you want to sponsor appreciation gifts for verified <strong>Community Heroes</strong>—chip in the equivalent of a bottle of Coke or cup of coffee!
             </p>
             <div style={{ display: "grid", gap: "0.65rem", marginBottom: "1rem" }}>
-              {PAYSTACK_LINK ? (
-                <a href={PAYSTACK_LINK} target="_blank" rel="noreferrer" className="btn-primary" style={{ textAlign: "center", textDecoration: "none", display: "block" }}>
-                  🇳🇬 Support in Naira / Africa (Paystack)
-                </a>
-              ) : (
-                <div style={{ padding: "0.7rem", background: "#f8fafc", border: "1px dashed #cbd5e1", borderRadius: "10px", fontSize: "0.85rem", color: "var(--muted)", textAlign: "center" }}>
-                  🇳🇬 Naira / Paystack Community Tip Jar — Launching Soon!
-                </div>
-              )}
-              {GLOBAL_COFFEE_LINK ? (
-                <a href={GLOBAL_COFFEE_LINK} target="_blank" rel="noreferrer" style={{ textAlign: "center", textDecoration: "none", display: "block", background: "#fffbeb", color: "#92400e", border: "1px solid #fcd34d", padding: "0.65rem 1rem", borderRadius: "10px", fontWeight: 700 }}>
-                  🌍 Support Globally in USD / GBP / EUR
-                </a>
-              ) : (
-                <div style={{ padding: "0.7rem", background: "#fffbeb", border: "1px dashed #fcd34d", borderRadius: "10px", fontSize: "0.85rem", color: "#92400e", textAlign: "center" }}>
-                  🌍 Global USD / GBP Support Link — Launching Soon!
-                </div>
-              )}
+              <a href={PAYSTACK_LINK} target="_blank" rel="noreferrer" className="btn-primary" style={{ textAlign: "center", textDecoration: "none", display: "block" }}>
+                🇳🇬 Support in Naira / Africa (Selar)
+              </a>
+              <a href={GLOBAL_COFFEE_LINK} target="_blank" rel="noreferrer" style={{ textAlign: "center", textDecoration: "none", display: "block", background: "#fffbeb", color: "#92400e", border: "1px solid #fcd34d", padding: "0.65rem 1rem", borderRadius: "10px", fontWeight: 700 }}>
+                🌍 Support Globally in USD / GBP / EUR
+              </a>
             </div>
             <button className="btn-ghost" onClick={() => setShowSupport(false)}>Close</button>
           </div>
