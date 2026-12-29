@@ -25,7 +25,8 @@ const CATEGORIES = [
   "Other",
 ];
 
-const REWARD_MILESTONE = 3;
+const REWARD_MILESTONE = 5;
+const ADMIN_WHATSAPP = "2348081930305";
 const PAGE_SIZE = 12;
 
 const CURRENCY_SYMBOLS = {
@@ -40,12 +41,18 @@ const CURRENCY_SYMBOLS = {
   INR: "₹",
 };
 
-const normalizePhone = (phone) => phone.replace(/\D/g, "");
-const maskPhone = (phone) => {
-  const digits = normalizePhone(phone);
-  if (digits.length < 7) return phone;
-  return `${phone.slice(0, 5)}***${phone.slice(-3)}`;
+// Universal global phone key: strips formatting and matches last 9 subscriber digits across any country
+const normalizePhone = (phone) => {
+  const digits = phone.replace(/\D/g, "");
+  return digits.length >= 9 ? digits.slice(-9) : digits;
 };
+
+const maskPhone = (phone) => {
+  const clean = phone.trim();
+  if (clean.length < 7) return "***";
+  return `${clean.slice(0, 5)}***${clean.slice(-3)}`;
+};
+
 const generatePin = () => Math.floor(1000 + Math.random() * 9000).toString();
 
 const compressImage = (file) =>
@@ -86,6 +93,7 @@ export default function App() {
   const [showModal, setShowModal] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [showSupport, setShowSupport] = useState(false);
+  const [revealedIds, setRevealedIds] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [photoPreview, setPhotoPreview] = useState("");
 
@@ -207,7 +215,7 @@ export default function App() {
     }
 
     const returneePhone = window.prompt(
-      "Wonderful news! Enter the Returnee's Phone / WhatsApp number to credit +1 Verified Return toward their Community Hero recognition (or leave blank):"
+      `Wonderful news! Enter the Returnee's Phone / WhatsApp number to credit +1 Verified Return toward their ${REWARD_MILESTONE}-Return Community Hero milestone (or leave blank):`
     );
     if (returneePhone === null) return;
 
@@ -249,7 +257,7 @@ export default function App() {
           });
         }
         alert(
-          `Celebrated! ${returneeName.trim()} now has +1 Verified Return in ${item.location}.\n\nTip: Consider buying them a drink/coffee or thanking them directly for their kindness!`
+          `Celebrated! ${returneeName.trim()} now has +1 Verified Return in ${item.location}.\n\nReaching ${REWARD_MILESTONE} verified returns unlocks a LostnFound Community Hero Appreciation Gift!`
         );
       } else {
         alert("Alert marked as Returned! Thank you for updating the community.");
@@ -270,6 +278,14 @@ export default function App() {
       console.error(err);
     }
   };
+
+  const handleContact = (item) => {
+    const ok = window.confirm(
+      `Safety Reminder: Meet in a public, well-lit place and never pay upfront fees.\n\nClick OK to reveal ${item.posterName || "the poster"}'s contact details.`
+    );
+    if (!ok) return;
+    setRevealedIds((prev) => ({ ...prev, [item.id]: true }));
+  };
   const handleShare = (item) => {
     const shareText = `${item.type.toUpperCase()} (${item.category}): ${item.title} in ${item.location}. ${item.description} — View on LostnFound: ${window.location.href}`;
     if (navigator.share) {
@@ -277,6 +293,11 @@ export default function App() {
     } else {
       window.open(`https://wa.me{encodeURIComponent(shareText)}`, "_blank");
     }
+  };
+
+  const handleClaimGift = (hero) => {
+    const msg = `Hello LostnFound Global! My name is ${hero.name} (${hero.phoneDisplay}) in ${hero.location}. I have reached ${hero.returnsCount} verified returns on LostnFound and would love to claim my Community Hero Appreciation Gift for verification.`;
+    window.open(`https://wa.me{ADMIN_WHATSAPP}?text=${encodeURIComponent(msg)}`, "_blank");
   };
 
   const filteredItems = items.filter((item) => {
@@ -390,19 +411,36 @@ export default function App() {
         {localHeroes.length > 0 && (
           <section style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "14px", padding: "1rem 1.25rem", marginBottom: "1.25rem" }}>
             <div style={{ fontWeight: 700, color: "#92400e", marginBottom: "0.6rem", fontSize: "0.95rem" }}>
-              🏆 Top Celebrated Finders {locationFilter.trim() ? `in ${locationFilter}` : "Worldwide"}
+              🏆 Top Celebrated Finders {locationFilter.trim() ? `in ${locationFilter}` : "Worldwide"} ·{" "}
+              <span style={{ fontWeight: 500, fontSize: "0.82rem" }}>
+                ({REWARD_MILESTONE}+ Verified Returns = Community Hero Appreciation Gift)
+              </span>
             </div>
             <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
               {localHeroes.map((hero) => (
                 <div key={hero.id} style={{ background: "#fff", border: "1px solid #fcd34d", borderRadius: "10px", padding: "0.55rem 0.85rem", fontSize: "0.85rem" }}>
                   <strong>{hero.name}</strong> ({hero.phoneDisplay}) ·{" "}
                   <span style={{ color: "#059669", fontWeight: 700 }}>
-                    {hero.returnsCount} {hero.returnsCount === 1 ? "Return" : "Returns"}
+                    {hero.returnsCount}/{REWARD_MILESTONE} {hero.returnsCount === 1 ? "Return" : "Returns"}
                   </span>
                   {hero.returnsCount >= REWARD_MILESTONE && (
-                    <span style={{ marginLeft: "0.45rem", background: "#fef3c7", color: "#92400e", padding: "0.1rem 0.45rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 700 }}>
-                      Community Hero
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleClaimGift(hero)}
+                      style={{
+                        marginLeft: "0.5rem",
+                        background: "#fef3c7",
+                        color: "#92400e",
+                        border: "1px solid #f59e0b",
+                        padding: "0.15rem 0.55rem",
+                        borderRadius: "999px",
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      🎁 Claim Gift ↗
+                    </button>
                   )}
                 </div>
               ))}
@@ -426,6 +464,7 @@ export default function App() {
               {displayedItems.map((item) => {
                 const isPriority = item.isUrgent || item.category === "Missing Person" || item.category === "Pets";
                 const isReturned = item.status === "returned";
+                const isRevealed = !!revealedIds[item.id];
                 return (
                   <article key={item.id} className={`card ${isPriority ? "urgent" : ""}`} style={{ opacity: isReturned ? 0.72 : 1 }}>
                     <div>
@@ -450,7 +489,25 @@ export default function App() {
                     </div>
                     <div className="meta">
                       <span>📍 {item.location}</span>
-                      <span>{item.posterName ? `${item.posterName} · ` : ""}{item.contact}</span>
+                      {!isReturned && (
+                        <span>
+                          {item.posterName ? `${item.posterName} · ` : ""}
+                          {isRevealed ? (
+                            <strong>{item.contact}</strong>
+                          ) : (
+                            <>
+                              {maskPhone(item.contact || "")}{" "}
+                              <button
+                                type="button"
+                                onClick={() => handleContact(item)}
+                                style={{ background: "none", border: "none", color: "var(--primary)", fontWeight: 700, cursor: "pointer", padding: 0, textDecoration: "underline" }}
+                              >
+                                Reveal Contact
+                              </button>
+                            </>
+                          )}
+                        </span>
+                      )}
                       <div style={{ display: "flex", gap: "0.75rem" }}>
                         {!isReturned && (
                           <button type="button" onClick={() => handleMarkReturned(item)} style={{ background: "none", border: "none", color: "#059669", fontWeight: 700, cursor: "pointer", padding: 0 }}>
@@ -565,7 +622,7 @@ export default function App() {
                 <input required placeholder="e.g., Canice" value={form.posterName} onChange={(e) => setForm({ ...form, posterName: e.target.value })} />
               </div>
               <div className="form-group">
-                <label>Phone / WhatsApp Number</label>
+                <label>Phone / WhatsApp Number (Masked publicly until a user clicks Reveal)</label>
                 <input required placeholder="e.g., +234 800 000 0000" value={form.contact} onChange={(e) => setForm({ ...form, contact: e.target.value })} />
               </div>
               <div className="modal-actions">
@@ -582,7 +639,7 @@ export default function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h2 style={{ marginBottom: "0.65rem" }}>☕ Buy the Community a Drink</h2>
             <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginBottom: "0.9rem" }}>
-              Posting and searching on LostnFound is <strong>100% free</strong>. If this community helped you recover something—or you want to sponsor appreciation gifts for verified <strong>Community Heroes</strong>—chip in the equivalent of a bottle of Coke or cup of coffee!
+              Posting and searching on LostnFound is <strong>100% free</strong>. If this community helped you recover something—or you want to sponsor appreciation gifts for verified <strong>Community Heroes</strong> (5+ returns)—chip in the equivalent of a bottle of Coke or cup of coffee!
             </p>
             <div style={{ display: "grid", gap: "0.65rem", marginBottom: "1rem" }}>
               <a href={PAYSTACK_LINK} target="_blank" rel="noreferrer" className="btn-primary" style={{ textAlign: "center", textDecoration: "none", display: "block" }}>
@@ -605,7 +662,7 @@ export default function App() {
               LostnFound is an open community bulletin board connecting finders and owners. We do not take custody of items, verify ownership, or guarantee the accuracy of user posts.
             </p>
             <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginBottom: "0.75rem" }}>
-              Any token of appreciation (such as a drink, coffee, or cash) offered by a poster is strictly a private arrangement between parties. Community Hero recognition and any platform appreciation gifts are awarded solely at LostnFound's discretion, subject to verification and available community support.
+              Any token of appreciation (such as a drink, coffee, or cash) offered by a poster is strictly a private arrangement between parties. Community Hero recognition and 5-return appreciation gifts are awarded solely at LostnFound's discretion, subject to verification and available community support.
             </p>
             <p style={{ fontSize: "0.9rem", color: "var(--muted)", marginBottom: "1rem" }}>
               Always conduct handoffs in safe, public locations. For Missing Person alerts, always notify local law enforcement immediately.
